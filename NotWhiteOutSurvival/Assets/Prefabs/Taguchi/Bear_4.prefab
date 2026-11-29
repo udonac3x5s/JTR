@@ -1786,8 +1786,8 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0.25}
   m_AnchorMax: {x: 1, y: 0.75}
-  m_AnchoredPosition: {x: -5, y: 0}
-  m_SizeDelta: {x: -20, y: 0}
+  m_AnchoredPosition: {x: 0, y: 0}
+  m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!1 &6277415894524738812
 GameObject:
@@ -2303,7 +2303,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::ChoppableTree
   hitsToChop: 5
   dropPrefab: {fileID: 4715858889126770274, guid: 113bca8c146e979499e4f7c5e735ee1b, type: 3}
-  dropCount: 3
+  dropCountPerHit: 3
+  dropCountOnChop: 0
   dropOriginHeight: 1
   scatterMinRadius: 1
   scatterMaxRadius: 2
@@ -2393,6 +2394,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 06be4a1f9fc07994a956d328e6903128, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BearHealthBar
+  bearHealth: {fileID: 1782378142834410699}
+  hpSlider: {fileID: 4865900154034109354}
+  hpCanvas: {fileID: 3394534946028893372}
+  targetCamera: {fileID: 0}
 --- !u!1 &8041080960636336931
 GameObject:
   m_ObjectHideFlags: 0

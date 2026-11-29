@@ -6,6 +6,7 @@ namespace Common
     {
         Wood,   // 薪
         Meat,   // 肉
+        Coin,   // コイン
     }
 
 
