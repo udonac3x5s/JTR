@@ -412,6 +412,12 @@ MonoBehaviour:
     - itemType: 0
       minCount: 1
       maxCount: 3
+  - minKinds: 1
+    maxKinds: 1
+    candidates:
+    - itemType: 1
+      minCount: 1
+      maxCount: 3
   woodcutterPrefab: {fileID: 6993696845037929296, guid: 75d0fc452aeb1ed45aa0dfd71f3f9f1d, type: 3}
   woodcutterCount: 1
   spawnIntervalW: 1
