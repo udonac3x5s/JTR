@@ -1,13 +1,12 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using Common;
 
 /// <summary>
-/// ItemTransferZoneから商人へ注文品を1個ずつ届ける。
-/// 納品が成立すると商人からプレイヤーへコインが飛び、
-/// PlayerInventoryにCoinが加わる。PlayerBackStackが背中の表示を行う。
+/// B地点の商人へ注文品を1個ずつ届け、全種類・全個数の納品完了後に
+/// 報酬をCoinStorageZoneへまとめて送る。
+/// 店員NPCまたはPlayerが指定の販売エリアにいる間だけ、新しい納品を開始する。
 /// </summary>
 [DisallowMultipleComponent]
 public class MerchantTradeController : MonoBehaviour
@@ -23,82 +22,80 @@ public class MerchantTradeController : MonoBehaviour
     [Header("販売する在庫")]
     [SerializeField] private List<StockSetting> stocks = new List<StockSetting>();
 
-    [Header("商人の受け渡し地点")]
+    [Header("商人NPCが並ぶ場所")]
     [SerializeField] private Transform pointB;
     [SerializeField, Min(0.1f)] private float customerSearchRadius = 2f;
+
+    [Header("販売エリア（ここに店員NPCまたはPlayerが必要）")]
+    [Tooltip("販売エリア用BoxCollider。Is TriggerをONにする")]
+    [SerializeField] private BoxCollider tradeArea;
+    [Tooltip("Playerの既存PlayerInventory。Playerによる接客の判定に使用")]
+    [SerializeField] private PlayerInventory playerInventory;
+    [Tooltip("店員NPCのルートTransform。シーン上にいる店員を登録する")]
+    [SerializeField] private List<Transform> clerkActors = new List<Transform>();
+    [Tooltip("生成式の店員NPCを使う場合は、店員専用Layerを設定してここに指定する。商人NPCのLayerは含めない")]
+    [SerializeField] private LayerMask clerkLayers = 0;
 
     [Header("商品受け渡し")]
     [SerializeField] private float deliveryHeight = 1.3f;
     [SerializeField, Min(0.01f)] private float deliveryInterval = 0.15f;
     [SerializeField, Min(0.1f)] private float transferTimeout = 10f;
 
-    [Header("コインの受け取り先：Playerの既存コンポーネント")]
-    [SerializeField] private PlayerInventory playerInventory;
-    [SerializeField] private PlayerBackStack playerBackStack;
+    [Header("報酬のコイン置き場")]
+    [SerializeField] private CoinStorageZone coinStorage;
+    [Tooltip("商人の足元から何m上でコインの飛行演出を始めるか")]
+    [SerializeField] private float coinSpawnHeight = 1.3f;
 
-    [Header("コインが飛ぶ演出")]
-    [Tooltip("コインの3D Prefab。空なら演出なしで所持数だけ増やす")]
-    [SerializeField] private GameObject coinVisualPrefab;
-    [SerializeField, Min(0f)] private float coinSpawnHeight = 1.3f;
-    [SerializeField, Min(0.01f)] private float coinFlyDuration = 0.35f;
-    [SerializeField, Min(0f)] private float coinInterval = 0.04f;
-    [SerializeField, Min(0f)] private float coinArcHeight = 0.6f;
-
+    // 旧コードから呼ばれている場合の互換性を残す（Playerが持っている枚数）。
     public int Money => playerInventory != null
         ? playerInventory.GetCount(ItemType.Coin) : 0;
 
+    private readonly Collider[] areaHits = new Collider[128];
     private CustomerMoveTest currentCustomer;
+    private CustomerMoveTest saleCustomer;
+    private int saleTotal;
+
     private CustomerMoveTest pendingCustomer;
     private ItemTransferZone pendingZone;
     private ItemType pendingType;
     private int pendingPrice;
+
     private float nextSearchTime;
     private float nextDeliveryTime;
     private float pendingTimeoutTime;
 
-    private struct CoinPayment
-    {
-        public int count;
-        public Vector3 origin;
-    }
-
-    private readonly Queue<CoinPayment> coinPayments = new Queue<CoinPayment>();
-    private Coroutine coinRoutine;
-    private GameObject flyingCoin;
-    private int unpaidCoins;
-
-    private void Awake()
-    {
-        // 一方が指定されていれば、もう一方を同じPlayerから探す。
-        if (playerInventory == null && playerBackStack != null)
-            playerInventory = playerBackStack.GetComponent<PlayerInventory>();
-        if (playerBackStack == null && playerInventory != null)
-            playerBackStack = playerInventory.GetComponent<PlayerBackStack>();
-    }
-
     private void Start()
     {
-        if (playerInventory == null)
-            Debug.LogError("MerchantTradeController: Player Inventoryを設定してください。", this);
+        if (pointB == null || tradeArea == null || coinStorage == null)
+        {
+            Debug.LogError(
+                "MerchantTradeController: Point B / Trade Area / Coin Storage を設定してください。取引を停止します。",
+                this);
+            enabled = false;
+        }
     }
 
     private void Update()
     {
+        // すでに飛んでいる商品は、スタッフが離れても着地まで処理する。
+        // ただしスタッフ不在の間、新しい商品は送らない。
         if (pendingZone != null)
         {
             if (Time.time >= pendingTimeoutTime)
             {
-                Debug.LogWarning("商品が到着しませんでした。Stock Zoneを確認してください。", this);
+                Debug.LogWarning(
+                    "商品の到着がタイムアウトしました。Stock Zoneと他のThrowItems呼び出しを確認してください。",
+                    this);
                 ClearPending();
             }
             return;
         }
 
-        if (Time.time < nextDeliveryTime) return;
+        if (Time.time < nextDeliveryTime || !HasAvailableStaff())
+            return;
 
         if (currentCustomer == null ||
-            !currentCustomer.IsWaitingAtB ||
-            currentCustomer.hasReceivedItem)
+            !currentCustomer.IsWaitingAtB || currentCustomer.hasReceivedItem)
         {
             currentCustomer = null;
             if (Time.time < nextSearchTime) return;
@@ -106,27 +103,86 @@ public class MerchantTradeController : MonoBehaviour
             currentCustomer = FindWaitingCustomer();
         }
 
-        if (currentCustomer != null)
-            TrySendNextItem(currentCustomer);
+        if (currentCustomer == null)
+            return;
+
+        // 別の商人に切り替わったら、前の未完了注文は清算しない。
+        if (saleCustomer != currentCustomer)
+        {
+            saleCustomer = currentCustomer;
+            saleTotal = 0;
+        }
+
+        TrySendNextItem(currentCustomer);
+    }
+
+    private bool HasAvailableStaff()
+    {
+        if (tradeArea == null || !tradeArea.enabled ||
+            !tradeArea.gameObject.activeInHierarchy)
+            return false;
+
+        Transform t = tradeArea.transform;
+        Vector3 center = t.TransformPoint(tradeArea.center);
+        Vector3 scale = t.lossyScale;
+        Vector3 size = tradeArea.size;
+        Vector3 half = new Vector3(
+            Mathf.Abs(size.x * scale.x) * 0.5f,
+            Mathf.Abs(size.y * scale.y) * 0.5f,
+            Mathf.Abs(size.z * scale.z) * 0.5f);
+
+        int count = Physics.OverlapBoxNonAlloc(
+            center, half, areaHits, t.rotation,
+            ~0, QueryTriggerInteraction.Ignore);
+
+        for (int i = 0; i < count; i++)
+        {
+            Collider hit = areaHits[i];
+            if (hit == null || !hit.enabled) continue;
+
+            // Player本人、あるいはPlayerの子Collider
+            if (playerInventory != null &&
+                hit.GetComponentInParent<PlayerInventory>() == playerInventory)
+                return true;
+
+            // Inspectorで個別指定した店員NPC
+            foreach (Transform clerk in clerkActors)
+            {
+                if (clerk != null && clerk.gameObject.activeInHierarchy &&
+                    hit.transform.IsChildOf(clerk))
+                    return true;
+            }
+
+            // ランタイム生成される店員NPC専用Layer。
+            // モデルの子ColliderだけがDefault Layerでも、親の店員Layerで判定できる。
+            Transform candidate = hit.transform;
+            while (candidate != null)
+            {
+                int layerBit = 1 << candidate.gameObject.layer;
+                if ((clerkLayers.value & layerBit) != 0)
+                    return true;
+                candidate = candidate.parent;
+            }
+        }
+        return false;
     }
 
     private CustomerMoveTest FindWaitingCustomer()
     {
-        if (pointB == null) return null;
-
         CustomerMoveTest nearest = null;
         float bestDistance = customerSearchRadius * customerSearchRadius;
         CustomerMoveTest[] customers = FindObjectsOfType<CustomerMoveTest>();
 
         foreach (CustomerMoveTest customer in customers)
         {
-            if (!customer.IsWaitingAtB || customer.hasReceivedItem)
+            if (customer == null || !customer.IsWaitingAtB ||
+                customer.hasReceivedItem)
                 continue;
 
-            float distance = (customer.transform.position - pointB.position).sqrMagnitude;
-            if (distance <= bestDistance)
+            float dist = (customer.transform.position - pointB.position).sqrMagnitude;
+            if (dist <= bestDistance)
             {
-                bestDistance = distance;
+                bestDistance = dist;
                 nearest = customer;
             }
         }
@@ -137,7 +193,8 @@ public class MerchantTradeController : MonoBehaviour
     {
         foreach (CustomerMoveTest.OrderItem order in customer.CurrentOrder)
         {
-            if (order == null || order.RemainingCount <= 0) continue;
+            if (order == null || order.RemainingCount <= 0)
+                continue;
 
             StockSetting stock = FindStock(order.itemType);
             if (stock == null || stock.stockZone == null ||
@@ -151,11 +208,12 @@ public class MerchantTradeController : MonoBehaviour
             pendingTimeoutTime = Time.time + transferTimeout;
             pendingZone.OnThrowArrived += OnItemArrived;
 
-            Vector3 position = customer.transform.position + Vector3.up * deliveryHeight;
-            pendingZone.ThrowItems(0, 1, position, stock.itemType);
+            Vector3 target = customer.transform.position +
+                Vector3.up * deliveryHeight;
+            pendingZone.ThrowItems(0, 1, target, stock.itemType);
             return;
         }
-        // 注文に必要なアイテムの在庫がなければ補充待ち。
+        // どれかの在庫が不足していれば、注文はそのままで補充を待つ。
     }
 
     private StockSetting FindStock(ItemType type)
@@ -168,117 +226,58 @@ public class MerchantTradeController : MonoBehaviour
 
     private void OnItemArrived(ItemType type, Transform visual)
     {
-        if (pendingZone == null || type != pendingType) return;
+        if (pendingZone == null || type != pendingType)
+            return;
 
         CustomerMoveTest customer = pendingCustomer;
         int unitPrice = pendingPrice;
         ClearPending();
 
-        if (customer != null && customer.IsWaitingAtB && !customer.hasReceivedItem)
+        if (customer != null && customer.IsWaitingAtB &&
+            !customer.hasReceivedItem)
         {
             int accepted = customer.TryDeliverItem(type, 1);
             if (accepted > 0)
             {
-                int payment = unitPrice * accepted;
-                Vector3 origin = customer.transform.position + Vector3.up * coinSpawnHeight;
-                ReceivePayment(payment, origin);
-                Debug.Log($"販売成立：{type} x{accepted} / コイン {payment} 枚", this);
+                // 途中の1個ごとには払わず、注文の代金を累積する。
+                if (saleCustomer != customer)
+                {
+                    saleCustomer = customer;
+                    saleTotal = 0;
+                }
+                saleTotal += unitPrice * accepted;
+
+                // TryDeliverItem()は全注文がそろった時だけ
+                // hasReceivedItem=trueにする。
+                if (customer.hasReceivedItem)
+                {
+                    Vector3 from = customer.transform.position +
+                        Vector3.up * coinSpawnHeight;
+                    coinStorage.DepositCoins(saleTotal, from);
+                    Debug.Log(
+                        $"注文完了：{customer.name} / コイン {saleTotal} 枚を置き場へ送金",
+                        this);
+                    saleTotal = 0;
+                    saleCustomer = null;
+                    currentCustomer = null;
+                }
             }
         }
 
         nextDeliveryTime = Time.time + deliveryInterval;
     }
 
-    private void ReceivePayment(int amount, Vector3 origin)
-    {
-        if (amount <= 0) return;
-
-        if (playerInventory == null)
-        {
-            Debug.LogError("報酬を受け取れません。Player Inventoryが未設定です。", this);
-            return;
-        }
-
-        // 見た目の設定がない場合もコインを失わない。
-        if (coinVisualPrefab == null || playerBackStack == null)
-        {
-            playerInventory.AddItem(ItemType.Coin, amount);
-            return;
-        }
-
-        unpaidCoins += amount;
-        coinPayments.Enqueue(new CoinPayment { count = amount, origin = origin });
-        if (coinRoutine == null)
-            coinRoutine = StartCoroutine(FlyCoins());
-    }
-
-    private IEnumerator FlyCoins()
-    {
-        while (coinPayments.Count > 0)
-        {
-            CoinPayment payment = coinPayments.Dequeue();
-            for (int i = 0; i < payment.count; i++)
-            {
-                flyingCoin = Instantiate(coinVisualPrefab, payment.origin, Quaternion.identity);
-                MakeVisualOnly(flyingCoin);
-                Transform tr = flyingCoin.transform;
-                float elapsed = 0f;
-                Vector3 start = payment.origin;
-
-                while (elapsed < coinFlyDuration)
-                {
-                    elapsed += Time.deltaTime;
-                    float t = Mathf.Clamp01(elapsed / coinFlyDuration);
-                    Vector3 target = playerBackStack.GetNextSlotPosition(ItemType.Coin);
-                    Vector3 position = Vector3.Lerp(start, target, t);
-                    position.y += 4f * coinArcHeight * t * (1f - t);
-                    tr.position = position;
-                    yield return null;
-                }
-
-                Destroy(flyingCoin);
-                flyingCoin = null;
-
-                // 到着時点で1枚追加 -> PlayerBackStackが自動で見た目を積む。
-                playerInventory.AddItem(ItemType.Coin, 1);
-                unpaidCoins--;
-
-                if (coinInterval > 0f)
-                    yield return new WaitForSeconds(coinInterval);
-            }
-        }
-        coinRoutine = null;
-    }
-
-    private static void MakeVisualOnly(GameObject go)
-    {
-        foreach (Collider collider in go.GetComponentsInChildren<Collider>(true))
-        {
-            collider.enabled = false;
-            Destroy(collider);
-        }
-        foreach (Rigidbody body in go.GetComponentsInChildren<Rigidbody>(true))
-        {
-            body.isKinematic = true;
-            body.detectCollisions = false;
-            Destroy(body);
-        }
-        foreach (ItemPickup pickup in go.GetComponentsInChildren<ItemPickup>(true))
-        {
-            pickup.enabled = false;
-            Destroy(pickup);
-        }
-    }
-
     private void ClearPending()
     {
         if (pendingZone != null)
             pendingZone.OnThrowArrived -= OnItemArrived;
+
         pendingZone = null;
         pendingCustomer = null;
         pendingPrice = 0;
     }
 
+    // 以前のAPI互換：消費するのは置き場ではなくPlayerが回収済みのコイン。
     public bool TrySpendMoney(int amount)
     {
         return playerInventory != null &&
@@ -288,20 +287,5 @@ public class MerchantTradeController : MonoBehaviour
     private void OnDisable()
     {
         ClearPending();
-        if (coinRoutine != null)
-        {
-            StopCoroutine(coinRoutine);
-            coinRoutine = null;
-        }
-        if (flyingCoin != null)
-        {
-            Destroy(flyingCoin);
-            flyingCoin = null;
-        }
-        coinPayments.Clear();
-        // スクリプトが停止しても、まだ飛んでいない報酬は失わない。
-        if (unpaidCoins > 0 && playerInventory != null)
-            playerInventory.AddItem(ItemType.Coin, unpaidCoins);
-        unpaidCoins = 0;
     }
 }
