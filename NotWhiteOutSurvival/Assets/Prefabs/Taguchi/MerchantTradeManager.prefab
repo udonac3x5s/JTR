@@ -1,0 +1,66 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &3033669611237143290
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 6019908428452853593}
+  - component: {fileID: 5089554811004762414}
+  m_Layer: 0
+  m_Name: MerchantTradeManager
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &6019908428452853593
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3033669611237143290}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 13.36506, y: 0.01994, z: 7.9753}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &5089554811004762414
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3033669611237143290}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bdac6f1f4ab4b984fa04a5d01803f8df, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::MerchantTradeController
+  stocks:
+  - itemType: 0
+    stockZone: {fileID: 0}
+    price: 1
+  - itemType: 1
+    stockZone: {fileID: 0}
+    price: 5
+  pointB: {fileID: 0}
+  customerSearchRadius: 2
+  tradeArea: {fileID: 0}
+  playerInventory: {fileID: 0}
+  clerkActors: []
+  clerkLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  deliveryHeight: 1.3
+  deliveryInterval: 0.15
+  transferTimeout: 10
+  coinStorage: {fileID: 0}
+  coinSpawnHeight: 1.3
