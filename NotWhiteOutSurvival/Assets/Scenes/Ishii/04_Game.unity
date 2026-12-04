@@ -12826,6 +12826,14 @@ PrefabInstance:
       value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 8901201296001408790, guid: eae2896f0cb62024bb538efdb8d34d1e, type: 3}
+      propertyPath: spacing.x
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 8901201296001408790, guid: eae2896f0cb62024bb538efdb8d34d1e, type: 3}
+      propertyPath: spacing.z
+      value: 0.5
+      objectReference: {fileID: 0}
+    - target: {fileID: 8901201296001408790, guid: eae2896f0cb62024bb538efdb8d34d1e, type: 3}
       propertyPath: playerBackStack
       value: 
       objectReference: {fileID: 478663046}
