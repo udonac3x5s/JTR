@@ -119,11 +119,11 @@ public class PlayerCamera : MonoBehaviour
             Gizmos.DrawWireCube(center, size);
         }
 
-        if (Application.isPlaying)
-        {
-            Gizmos.color = Color.cyan;
-            Gizmos.DrawSphere(focus, 0.3f);
-        }
+        // if (Application.isPlaying)
+        // {
+        //     Gizmos.color = Color.cyan;
+        //     Gizmos.DrawSphere(focus, 0.3f);
+        // }
     }
 #endif
 }

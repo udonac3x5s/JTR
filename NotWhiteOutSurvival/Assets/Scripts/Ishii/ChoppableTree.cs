@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using Common;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.Serialization;
@@ -75,6 +76,10 @@ public class ChoppableTree : MonoBehaviour
 
         hp--;
         onHit?.Invoke();
+
+        // SE再生
+        SoundManager.Instance.PlaySE(SE.ChopWood);
+
 
         // 攻撃が当たるたびにアイテムを散らす
         DropItems(dropCountPerHit);

@@ -11,7 +11,7 @@ public class PlayerAxe : MonoBehaviour
     [Header("参照")]
     [SerializeField] private PlayerInventory inventory;
     [SerializeField] private AxeHitbox axeHitbox;
-    [Tooltip("木の近くで表示を開始する斧のモデル(任意)")]
+    [Tooltip("手に持っている斧のモデル(常時表示。任意)")]
     [SerializeField] private GameObject axeVisual;
     [SerializeField] private Animator animator;
     [SerializeField] private string swingTrigger = "Swing";
@@ -37,14 +37,13 @@ public class PlayerAxe : MonoBehaviour
     {
         if (inventory == null) inventory = GetComponent<PlayerInventory>();
         if (axeHitbox == null) axeHitbox = GetComponentInChildren<AxeHitbox>(true);
-        if (axeVisual != null) axeVisual.SetActive(false);
+        if (axeVisual != null) axeVisual.SetActive(true); // 斧は常時表示
     }
 
     // ---- ChoppableTree から呼ばれる ----
     public void EnterTree(ChoppableTree tree)
     {
         nearTrees.Add(tree);
-        if (axeVisual != null) axeVisual.SetActive(true);
         if (swingRoutine == null) swingRoutine = StartCoroutine(SwingLoop());
     }
 
@@ -83,7 +82,6 @@ public class PlayerAxe : MonoBehaviour
             yield return new WaitForSeconds(rest + swingInterval);
         }
 
-        // if (axeVisual != null) axeVisual.SetActive(false);
         swingRoutine = null;
     }
 
