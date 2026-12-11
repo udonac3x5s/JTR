@@ -1,0 +1,77 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1851355483841253593
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 769819780705756589}
+  - component: {fileID: 1845195718596504264}
+  m_Layer: 0
+  m_Name: CustomerQueueManager
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &769819780705756589
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1851355483841253593}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0.5, y: 0.35, z: 0.5}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1845195718596504264
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1851355483841253593}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0ff45ae1ecb3f944cb6b1260caa69150, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CustomerQueueManager
+  customerPrefab: {fileID: 819354171760030896, guid: dc018ef53ff6d0c47930e0279081b2ea, type: 3}
+  spawnCount: 6
+  spawnInterval: 1
+  moveSpeed: 5
+  rotationSpeed: 360
+  rotationOffsetY: 0
+  orderLevel: 1
+  orderLevels:
+  - minKinds: 1
+    maxKinds: 1
+    candidates:
+    - itemType: 0
+      minCount: 1
+      maxCount: 3
+  - minKinds: 1
+    maxKinds: 1
+    candidates:
+    - itemType: 1
+      minCount: 1
+      maxCount: 3
+  woodcutterPrefab: {fileID: 6993696845037929296, guid: 75d0fc452aeb1ed45aa0dfd71f3f9f1d, type: 3}
+  woodcutterCount: 1
+  spawnIntervalW: 1
+  woodcutterSpawnPoint: {fileID: 0}
+  woodcutterSpawnSpacing: 1
+  pointA: {fileID: 0}
+  pointB: {fileID: 0}
+  pointC: {fileID: 0}
+  queueSpacing: 1.5
+  returnCustomersToA: 1
+  serveFirstCustomer: 0

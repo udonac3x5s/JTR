@@ -105,6 +105,52 @@ public class CustomerMoveTest : MonoBehaviour
     public int OrderLevel => managedByQueue && queueManager != null
         ? queueManager.OrderLevel : orderLevel;
     public IReadOnlyList<OrderItem> CurrentOrder => currentOrder;
+
+    // 特別商人用。QueueManagerを通さず専用A→B→Cで動かす。
+    private bool specialTradeInitialized;
+    private readonly List<OrderItem> specialOrder = new List<OrderItem>();
+    public bool IsSpecialTrade => specialTradeInitialized;
+
+    public void InitializeSpecialTrade(
+        Transform spawn, Transform tradePoint, Transform exit,
+        IList<OrderItem> orders)
+    {
+        if (spawn == null || tradePoint == null || exit == null ||
+            orders == null || orders.Count == 0)
+        {
+            Debug.LogError("特別商人の地点または注文が未設定です。", this);
+            return;
+        }
+
+        specialTradeInitialized = true;
+        managedByQueue = false;
+        queueManager = null;
+        pointA = spawn;
+        pointB = tradePoint;
+        pointC = exit;
+        waypointsAToB = null;
+        waypointsBToC = null;
+        returnToAAfterC = false;
+
+        specialOrder.Clear();
+        foreach (OrderItem item in orders)
+        {
+            if (item != null && item.requiredCount > 0)
+                specialOrder.Add(new OrderItem(item.itemType, item.requiredCount));
+        }
+
+        RestartAtA();
+    }
+
+    // 時間切れの場合、未納品でも専用の退出地点へ向かう。
+    public void AbortSpecialTrade()
+    {
+        if (!specialTradeInitialized || hasReceivedItem)
+            return;
+
+        if (state == MoveState.ToB || state == MoveState.WaitingAtB)
+            BeginMoveToC();
+    }
     public string CurrentOrderSummary => currentOrderSummary;
 
     // 次にA地点から出発するときに適用する。
@@ -153,7 +199,7 @@ public class CustomerMoveTest : MonoBehaviour
     private void Start()
     {
         // Instantiate後にマネージャーが初期化していれば、単独テストの開始処理は不要。
-        if (managedByQueue) return;
+        if (managedByQueue || specialTradeInitialized) return;
 
         if (pointA == null || pointB == null || pointC == null)
         {
@@ -193,6 +239,20 @@ public class CustomerMoveTest : MonoBehaviour
         currentOrder.Clear();
         currentOrderSummary = "未設定";
         currentRandomNumber = 0;
+
+        if (specialTradeInitialized)
+        {
+            var specialDescriptions = new List<string>();
+            foreach (OrderItem item in specialOrder)
+            {
+                currentOrder.Add(new OrderItem(item.itemType, item.requiredCount));
+                currentRandomNumber += item.requiredCount;
+                specialDescriptions.Add(item.itemType + " × " + item.requiredCount);
+            }
+            currentOrderSummary = string.Join(" / ", specialDescriptions);
+            Debug.Log("特別商人の注文：" + currentOrderSummary, this);
+            return;
+        }
 
         // 複数体ならManagerの注文設定、単独テストなら旧Prefab設定を利用。
         IReadOnlyList<OrderLevelSettings> activeLevels =

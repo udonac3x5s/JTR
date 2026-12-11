@@ -46,6 +46,43 @@ public class MerchantTradeController : MonoBehaviour
     [Tooltip("商人の足元から何m上でコインの飛行演出を始めるか")]
     [SerializeField] private float coinSpawnHeight = 1.3f;
 
+    [Header("特別商人（通常側はOFFのまま）")]
+    [SerializeField] private bool specialTradeOnly = false;
+    [SerializeField, Min(0)] private int specialBonusCoins = 0;
+
+    // 成功した注文1回につき1回だけ発火。納品1個ごとには発火しない。
+    public event Action<CustomerMoveTest> TradeCompleted;
+
+    // 通常/特別の2つのControllerが同じ在庫を同時にThrowしないためのロック。
+    private static readonly Dictionary<ItemTransferZone, MerchantTradeController>
+        stockDeliveryOwners =
+        new Dictionary<ItemTransferZone, MerchantTradeController>();
+
+    private CustomerMoveTest specialTargetCustomer;
+    private float specialDeadline = float.PositiveInfinity;
+
+    public void AssignSpecialCustomer(CustomerMoveTest target, float deadline)
+    {
+        specialTradeOnly = true;
+        CancelSpecialCustomer();
+        specialTargetCustomer = target;
+        specialDeadline = deadline;
+    }
+
+    public void CancelSpecialCustomer()
+    {
+        // 飛行中の商品がある場合は到着イベントまで購読を維持し、
+        // 他Controllerが同じ在庫の途中着地を誤認しないようにする。
+        if (pendingZone == null)
+            ClearPending();
+
+        specialTargetCustomer = null;
+        specialDeadline = float.PositiveInfinity;
+        saleTotal = 0;
+        saleCustomer = null;
+        currentCustomer = null;
+    }
+
     // 旧コードから呼ばれている場合の互換性を残す（Playerが持っている枚数）。
     public int Money => playerInventory != null
         ? playerInventory.GetCount(ItemType.Coin) : 0;
@@ -77,8 +114,8 @@ public class MerchantTradeController : MonoBehaviour
 
     private void Update()
     {
-        // すでに飛んでいる商品は、スタッフが離れても着地まで処理する。
-        // ただしスタッフ不在の間、新しい商品は送らない。
+        // 飛行中は商品到着を待つ。時間切れでキャンセルした商品も
+        // ここで着地イベントを消費してから、共有在庫ロックを解除する。
         if (pendingZone != null)
         {
             if (Time.time >= pendingTimeoutTime)
@@ -90,6 +127,11 @@ public class MerchantTradeController : MonoBehaviour
             }
             return;
         }
+
+        // 特別交易は指定NPCかつ制限時間内でしか新しい納品を始めない。
+        if (specialTradeOnly &&
+            (specialTargetCustomer == null || Time.time >= specialDeadline))
+            return;
 
         if (Time.time < nextDeliveryTime || !HasAvailableStaff())
             return;
@@ -169,14 +211,28 @@ public class MerchantTradeController : MonoBehaviour
 
     private CustomerMoveTest FindWaitingCustomer()
     {
+        if (specialTradeOnly)
+        {
+            if (specialTargetCustomer == null ||
+                !specialTargetCustomer.IsSpecialTrade ||
+                !specialTargetCustomer.IsWaitingAtB ||
+                specialTargetCustomer.hasReceivedItem)
+                return null;
+
+            return Vector3.Distance(
+                specialTargetCustomer.transform.position,
+                pointB.position) <= customerSearchRadius
+                ? specialTargetCustomer : null;
+        }
+
         CustomerMoveTest nearest = null;
         float bestDistance = customerSearchRadius * customerSearchRadius;
         CustomerMoveTest[] customers = FindObjectsOfType<CustomerMoveTest>();
 
         foreach (CustomerMoveTest customer in customers)
         {
-            if (customer == null || !customer.IsWaitingAtB ||
-                customer.hasReceivedItem)
+            if (customer == null || customer.IsSpecialTrade ||
+                !customer.IsWaitingAtB || customer.hasReceivedItem)
                 continue;
 
             float dist = (customer.transform.position - pointB.position).sqrMagnitude;
@@ -201,6 +257,13 @@ public class MerchantTradeController : MonoBehaviour
                 stock.stockZone.ReceivedCount <= 0)
                 continue;
 
+            // 同じItemTransferZoneを使う通常/特別交易の競合を防ぐ。
+            MerchantTradeController owner;
+            if (stockDeliveryOwners.TryGetValue(stock.stockZone, out owner)
+                && owner != null && owner != this)
+                continue;
+
+            stockDeliveryOwners[stock.stockZone] = this;
             pendingCustomer = customer;
             pendingZone = stock.stockZone;
             pendingType = stock.itemType;
@@ -229,6 +292,15 @@ public class MerchantTradeController : MonoBehaviour
         if (pendingZone == null || type != pendingType)
             return;
 
+        // 商品が飛んでいる間に時間切れになった場合も報酬は出さない。
+        if (specialTradeOnly &&
+            (pendingCustomer != specialTargetCustomer ||
+             Time.time >= specialDeadline))
+        {
+            ClearPending();
+            return;
+        }
+
         CustomerMoveTest customer = pendingCustomer;
         int unitPrice = pendingPrice;
         ClearPending();
@@ -253,13 +325,18 @@ public class MerchantTradeController : MonoBehaviour
                 {
                     Vector3 from = customer.transform.position +
                         Vector3.up * coinSpawnHeight;
-                    coinStorage.DepositCoins(saleTotal, from);
+                    int reward = saleTotal +
+                        (specialTradeOnly ? specialBonusCoins : 0);
+                    coinStorage.DepositCoins(reward, from);
                     Debug.Log(
-                        $"注文完了：{customer.name} / コイン {saleTotal} 枚を置き場へ送金",
+                        $"注文完了：{customer.name} / コイン {reward} 枚を置き場へ送金",
                         this);
                     saleTotal = 0;
                     saleCustomer = null;
                     currentCustomer = null;
+
+                    // 成功回数のカウント、特別商人の成功判定へ通知。
+                    TradeCompleted?.Invoke(customer);
                 }
             }
         }
@@ -270,7 +347,14 @@ public class MerchantTradeController : MonoBehaviour
     private void ClearPending()
     {
         if (pendingZone != null)
+        {
             pendingZone.OnThrowArrived -= OnItemArrived;
+
+            MerchantTradeController owner;
+            if (stockDeliveryOwners.TryGetValue(pendingZone, out owner)
+                && owner == this)
+                stockDeliveryOwners.Remove(pendingZone);
+        }
 
         pendingZone = null;
         pendingCustomer = null;
