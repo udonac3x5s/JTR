@@ -41,6 +41,15 @@ public class ItemTransferZone : MonoBehaviour
     [Tooltip("見た目として積む最大数(個数自体はこれを超えて増える)")]
     [SerializeField] private int maxVisible = 60;
 
+    [Header("商人へ発送するときだけの速度（ItemBoxへの投入とは別）")]
+    [Tooltip("ItemBoxから商人へ飛ぶ時間")]
+    [SerializeField, Min(0.01f)]
+    private float throwMoveDuration = 0.35f;
+
+    [Tooltip("ItemBoxから商人へ飛ぶときの弧の高さ")]
+    [SerializeField, Min(0f)]
+    private float throwArcHeight = 0.6f;
+
     [Header("ThrowItems")]
     [Tooltip("ONなら着地した見た目をその場に残す(OFFなら消す)")]
     [SerializeField] private bool keepThrownOnLanding = true;
@@ -229,7 +238,107 @@ public class ItemTransferZone : MonoBehaviour
     }
 
     // ================= ThrowItems =================
+    /// <summary>
+    /// 商人への納品専用。
+    /// 商品1個を発送し、到着時にコールバックを呼ぶ。
+    /// </summary>
+    public bool TryThrowOneForTrade(
+        ItemType requestedType,
+        Vector3 targetPosition,
+        Action<ItemType> onDelivered)
+    {
+        if (!isActiveAndEnabled ||
+            requestedType != itemType || ReceivedCount <= 0)
+            return false;
 
+        // 発送した時点で在庫を1個減らす
+        ReceivedCount--;
+        OnCountChanged?.Invoke(ReceivedCount);
+
+        Transform tr = null;
+
+        if (pile.Count > 0)
+        {
+            int last = pile.Count - 1;
+            tr = pile[last];
+            pile.RemoveAt(last);
+
+            if (tr != null)
+                tr.SetParent(null, true);
+        }
+
+        if (tr == null && visualPrefab != null)
+        {
+            GameObject go = Instantiate(
+                visualPrefab, pileRoot.position, pileRoot.rotation);
+
+            MakeVisualOnly(go);
+            tr = go.transform;
+        }
+
+        StartCoroutine(TradeThrowRoutine(
+            tr, targetPosition, requestedType, onDelivered));
+
+        return true;
+    }
+
+    private IEnumerator TradeThrowRoutine(
+        Transform tr,
+        Vector3 to,
+        ItemType type,
+        Action<ItemType> onDelivered)
+    {
+        if (tr == null)
+        {
+            yield return null;
+            onDelivered?.Invoke(type);
+            yield break;
+        }
+
+        Vector3 from = tr.position;
+        Quaternion fromRotation = tr.rotation;
+
+        float elapsed = 0f;
+        float duration = Mathf.Max(0.01f, throwMoveDuration);
+
+        while (elapsed < duration)
+        {
+            if (tr == null)
+            {
+                Debug.LogWarning(
+                    "商人へ発送中の商品モデルが消れたため、到着通知できません。",
+                    this);
+                yield break;
+            }
+
+            elapsed += Time.deltaTime;
+
+            float t = Mathf.Clamp01(elapsed / duration);
+            Vector3 pos = Vector3.Lerp(from, to, t);
+
+            pos.y += 4f * throwArcHeight * t * (1f - t);
+
+            tr.position = pos;
+            tr.rotation = Quaternion.Slerp(
+                fromRotation, pileRoot.rotation, t);
+
+            yield return null;
+        }
+
+        if (tr == null)
+            yield break;
+
+        tr.position = to;
+        tr.rotation = pileRoot.rotation;
+
+        // 商品1個につき1回だけ到着通知
+        onDelivered?.Invoke(type);
+
+        if (keepThrownOnLanding)
+            thrownPile.Add(tr);
+        else
+            Destroy(tr.gameObject);
+    }
     /// <summary>
     /// このゾーンが持っているアイテムを、指定個、指定した場所に飛ばす。
     /// 持っている数より多く指定した場合は、持っている分だけ飛ばす。
@@ -299,10 +408,10 @@ public class ItemTransferZone : MonoBehaviour
         while (t < 1f)
         {
             if (tr == null) yield break;
-            t += Time.deltaTime / Mathf.Max(moveDuration, 0.01f);
+            t += Time.deltaTime / Mathf.Max(throwMoveDuration, 0.01f);
             float k = Mathf.Clamp01(t);
             Vector3 p = Vector3.Lerp(from, to, k);
-            p.y += 4f * arcHeight * k * (1f - k);
+            p.y += 4f * throwArcHeight * k * (1f - k);
             tr.position = p;
             tr.rotation = Quaternion.Slerp(startRot, pileRoot.rotation, k);
             yield return null;

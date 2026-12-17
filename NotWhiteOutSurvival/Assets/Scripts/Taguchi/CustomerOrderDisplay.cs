@@ -1,31 +1,44 @@
-
-using System.Text;
+using System;
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.UI;
 using TMPro;
+using Common;
 
+/// <summary>
+/// 商人の注文を「アイコン画像 × 残り個数」で表示する。
+/// OrderCanvas は商人Prefabの子、スクリプトは商人本体に付ける。
+/// </summary>
 public class CustomerOrderDisplay : MonoBehaviour
 {
+    [Serializable]
+    public class OrderRowUI
+    {
+        public ItemType itemType = ItemType.Wood;
+        public GameObject rowRoot;
+        public Image iconImage;
+        public TMP_Text countText;
+    }
+
     [Header("参照")]
     [SerializeField] private CustomerMoveTest customer;
     [SerializeField] private Canvas orderCanvas;
-    [SerializeField] private TMP_Text orderText;
     [SerializeField] private Camera targetCamera;
 
-    [Header("表示設定")]
-    [Tooltip("ONなら未受取の個数を表示する")]
-    [SerializeField] private bool showRemainingCount = true;
+    [Header("画像＋個数表示")]
+    [SerializeField] private List<OrderRowUI> rows = new List<OrderRowUI>();
 
-    [SerializeField, Min(0.05f)]
-    private float refreshInterval = 0.1f;
+    [Header("表示設定")]
+    [Tooltip("ONなら未納品数、OFFなら要求時の個数を表示する")]
+    [SerializeField] private bool showRemainingCount = true;
+    [SerializeField, Min(0.05f)] private float refreshInterval = 0.1f;
 
     private float nextRefreshTime;
-    private readonly StringBuilder builder = new StringBuilder();
 
     private void Awake()
     {
         if (customer == null)
             customer = GetComponent<CustomerMoveTest>();
-
         if (targetCamera == null)
             targetCamera = Camera.main;
     }
@@ -52,81 +65,59 @@ public class CustomerOrderDisplay : MonoBehaviour
         if (targetCamera == null)
             targetCamera = Camera.main;
 
-        // NPCの向きに関係なくカメラに向ける
+        // NPCの向きに関係なく、以前と同じくカメラと平行にする。
         if (targetCamera != null)
-            orderCanvas.transform.rotation =
-                targetCamera.transform.rotation;
+            orderCanvas.transform.rotation = targetCamera.transform.rotation;
     }
 
     private void UpdateOrderDisplay()
     {
-        if (customer == null ||
-            orderCanvas == null ||
-            orderText == null)
+        if (customer == null || orderCanvas == null)
             return;
 
         var orders = customer.CurrentOrder;
+        bool hasOrder = orders != null && orders.Count > 0 &&
+                        !customer.hasReceivedItem;
+        bool hasVisibleRow = false;
 
-        // 注文がない、または受取完了なら非表示
-        if (orders == null ||
-            orders.Count == 0 ||
-            customer.hasReceivedItem)
+        foreach (OrderRowUI row in rows)
         {
-            orderCanvas.gameObject.SetActive(false);
-            return;
-        }
-
-        builder.Clear();
-
-        foreach (var item in orders)
-        {
-            if (item == null)
+            if (row == null || row.rowRoot == null)
                 continue;
 
-            int count = showRemainingCount
-                ? item.RemainingCount
-                : item.requiredCount;
-
-            // 受取済みの種類は表示しない
-            if (showRemainingCount && count <= 0)
-                continue;
-
-            if (builder.Length > 0)
-                builder.Append('\n');
-
-            string itemName;
-
-            switch (item.itemType)
+            int count = 0;
+            if (hasOrder)
             {
-                case Common.ItemType.Wood:
-                    itemName = "Wood";
-                    break;
+                foreach (var order in orders)
+                {
+                    if (order == null || order.itemType != row.itemType)
+                        continue;
 
-                case Common.ItemType.Meat:
-                    itemName = "Meet";
+                    count = showRemainingCount
+                        ? order.RemainingCount
+                        : order.requiredCount;
                     break;
-
-                default:
-                    itemName = item.itemType.ToString();
-                    break;
+                }
             }
 
-            builder.Append(itemName);
-            builder.Append(" × ");
-            builder.Append(count);
+            bool visible = hasOrder && count > 0;
+            if (row.rowRoot.activeSelf != visible)
+                row.rowRoot.SetActive(visible);
+
+            if (!visible)
+                continue;
+
+            hasVisibleRow = true;
+            if (row.countText != null)
+            {
+                string label = "×" + count;
+                if (row.countText.text != label)
+                    row.countText.text = label;
+            }
+            // iconImageはInspectorでSource Imageを設定して使用。
         }
 
-        bool hasOrder = builder.Length > 0;
-
-        if (orderCanvas.gameObject.activeSelf != hasOrder)
-            orderCanvas.gameObject.SetActive(hasOrder);
-
-        if (!hasOrder)
-            return;
-
-        string newText = builder.ToString();
-
-        if (orderText.text != newText)
-            orderText.text = newText;
+        if (orderCanvas.gameObject.activeSelf != hasVisibleRow)
+            orderCanvas.gameObject.SetActive(hasVisibleRow);
     }
 }

@@ -38,8 +38,12 @@ public class MerchantTradeController : MonoBehaviour
 
     [Header("商品受け渡し")]
     [SerializeField] private float deliveryHeight = 1.3f;
-    [SerializeField, Min(0.01f)] private float deliveryInterval = 0.15f;
-    [SerializeField, Min(0.1f)] private float transferTimeout = 10f;
+    [Tooltip("商品の発送間隔（到着を待たずに、この間隔で次を発送）")]
+    [SerializeField, Min(0.01f)] private float deliveryInterval = 0.06f;
+    [Tooltip("同時に飛んでよい最大個数")]
+    [SerializeField, Range(1, 32)] private int maxInFlight = 8;
+    [Tooltip("商品が到着しないときだけ使う異常検知の秒数。納品速度には影響しません")]
+    [SerializeField, Min(0.1f)] private float transferTimeout = 3f;
 
     [Header("報酬のコイン置き場")]
     [SerializeField] private CoinStorageZone coinStorage;
@@ -58,6 +62,19 @@ public class MerchantTradeController : MonoBehaviour
         stockDeliveryOwners =
         new Dictionary<ItemTransferZone, MerchantTradeController>();
 
+    // 1個ごとに専用の到着コールバックを持たせる。
+    // ItemTransferZone.OnThrowArrived（他のThrowItemsとも共有される通知）には依存しない。
+    private sealed class DeliveryTicket
+    {
+        public CustomerMoveTest customer;
+        public ItemTransferZone stockZone;
+        public ItemType type;
+        public int unitPrice;
+        public float timeoutAt;
+    }
+
+    private readonly List<DeliveryTicket> inFlight = new List<DeliveryTicket>();
+
     private CustomerMoveTest specialTargetCustomer;
     private float specialDeadline = float.PositiveInfinity;
 
@@ -71,11 +88,8 @@ public class MerchantTradeController : MonoBehaviour
 
     public void CancelSpecialCustomer()
     {
-        // 飛行中の商品がある場合は到着イベントまで購読を維持し、
-        // 他Controllerが同じ在庫の途中着地を誤認しないようにする。
-        if (pendingZone == null)
-            ClearPending();
-
+        // 飛んでいる商品は止めない。
+        // 到着時に「キャンセル後」の商品と判断して注文/報酬に計上しない。
         specialTargetCustomer = null;
         specialDeadline = float.PositiveInfinity;
         saleTotal = 0;
@@ -83,7 +97,7 @@ public class MerchantTradeController : MonoBehaviour
         currentCustomer = null;
     }
 
-    // 旧コードから呼ばれている場合の互換性を残す（Playerが持っている枚数）。
+    // 以前のAPIとの互換性（Playerが回収済みのコイン所持枚数）。
     public int Money => playerInventory != null
         ? playerInventory.GetCount(ItemType.Coin) : 0;
 
@@ -92,14 +106,8 @@ public class MerchantTradeController : MonoBehaviour
     private CustomerMoveTest saleCustomer;
     private int saleTotal;
 
-    private CustomerMoveTest pendingCustomer;
-    private ItemTransferZone pendingZone;
-    private ItemType pendingType;
-    private int pendingPrice;
-
     private float nextSearchTime;
     private float nextDeliveryTime;
-    private float pendingTimeoutTime;
 
     private void Start()
     {
@@ -114,26 +122,16 @@ public class MerchantTradeController : MonoBehaviour
 
     private void Update()
     {
-        // 飛行中は商品到着を待つ。時間切れでキャンセルした商品も
-        // ここで着地イベントを消費してから、共有在庫ロックを解除する。
-        if (pendingZone != null)
-        {
-            if (Time.time >= pendingTimeoutTime)
-            {
-                Debug.LogWarning(
-                    "商品の到着がタイムアウトしました。Stock Zoneと他のThrowItems呼び出しを確認してください。",
-                    this);
-                ClearPending();
-            }
-            return;
-        }
+        CheckDeliveryTimeouts();
 
-        // 特別交易は指定NPCかつ制限時間内でしか新しい納品を始めない。
+        // 特別交易は指定NPCかつ制限時間内でしか新しい発送をしない。
         if (specialTradeOnly &&
             (specialTargetCustomer == null || Time.time >= specialDeadline))
             return;
 
-        if (Time.time < nextDeliveryTime || !HasAvailableStaff())
+        // 複数個を同時に飛ばせるが、送信数には上限を設ける。
+        if (inFlight.Count >= maxInFlight ||
+            Time.time < nextDeliveryTime || !HasAvailableStaff())
             return;
 
         if (currentCustomer == null ||
@@ -148,7 +146,7 @@ public class MerchantTradeController : MonoBehaviour
         if (currentCustomer == null)
             return;
 
-        // 別の商人に切り替わったら、前の未完了注文は清算しない。
+        // 前の顧客から切り替わったら、前の未完了注文の売上を引き継がない。
         if (saleCustomer != currentCustomer)
         {
             saleCustomer = currentCustomer;
@@ -156,6 +154,45 @@ public class MerchantTradeController : MonoBehaviour
         }
 
         TrySendNextItem(currentCustomer);
+    }
+
+    private void CheckDeliveryTimeouts()
+    {
+        for (int i = inFlight.Count - 1; i >= 0; i--)
+        {
+            DeliveryTicket ticket = inFlight[i];
+            if (Time.time < ticket.timeoutAt)
+                continue;
+
+            Debug.LogWarning(
+                $"商品到着タイムアウト：{ticket.type} / {ticket.stockZone?.name}。 " +
+                "ItemTransferZoneのThrow Move Duration、" +
+                "非アクティブ化、Prefabの消滅を確認してください。",
+                this);
+            inFlight.RemoveAt(i);
+            ReleaseStockIfUnused(ticket.stockZone);
+        }
+    }
+
+    private int ReservedCount(CustomerMoveTest customer, ItemType type)
+    {
+        int count = 0;
+        foreach (DeliveryTicket ticket in inFlight)
+            if (ticket.customer == customer && ticket.type == type)
+                count++;
+        return count;
+    }
+
+    private void ReleaseStockIfUnused(ItemTransferZone zone)
+    {
+        if (zone == null) return;
+        foreach (DeliveryTicket ticket in inFlight)
+            if (ticket.stockZone == zone)
+                return;
+
+        MerchantTradeController owner;
+        if (stockDeliveryOwners.TryGetValue(zone, out owner) && owner == this)
+            stockDeliveryOwners.Remove(zone);
     }
 
     private bool HasAvailableStaff()
@@ -249,7 +286,7 @@ public class MerchantTradeController : MonoBehaviour
     {
         foreach (CustomerMoveTest.OrderItem order in customer.CurrentOrder)
         {
-            if (order == null || order.RemainingCount <= 0)
+            if (order == null || order.RemainingCount <= ReservedCount(customer, order.itemType))
                 continue;
 
             StockSetting stock = FindStock(order.itemType);
@@ -257,26 +294,43 @@ public class MerchantTradeController : MonoBehaviour
                 stock.stockZone.ReceivedCount <= 0)
                 continue;
 
-            // 同じItemTransferZoneを使う通常/特別交易の競合を防ぐ。
             MerchantTradeController owner;
             if (stockDeliveryOwners.TryGetValue(stock.stockZone, out owner)
                 && owner != null && owner != this)
                 continue;
 
+            // 予約を先に確保するので、まだ到着していない分を二重発送しない。
+            DeliveryTicket ticket = new DeliveryTicket
+            {
+                customer = customer,
+                stockZone = stock.stockZone,
+                type = stock.itemType,
+                unitPrice = stock.price,
+                timeoutAt = Time.time + transferTimeout
+            };
+
+            inFlight.Add(ticket);
             stockDeliveryOwners[stock.stockZone] = this;
-            pendingCustomer = customer;
-            pendingZone = stock.stockZone;
-            pendingType = stock.itemType;
-            pendingPrice = stock.price;
-            pendingTimeoutTime = Time.time + transferTimeout;
-            pendingZone.OnThrowArrived += OnItemArrived;
 
             Vector3 target = customer.transform.position +
                 Vector3.up * deliveryHeight;
-            pendingZone.ThrowItems(0, 1, target, stock.itemType);
+
+            // 専用コールバックを1枚ずつ渡すため、別スクリプトのThrowItemsと通知が混ざらない。
+            bool started = stock.stockZone.TryThrowOneForTrade(
+                stock.itemType, target,
+                arrivedType => OnTradeItemArrived(ticket, arrivedType));
+
+            if (!started)
+            {
+                inFlight.Remove(ticket);
+                ReleaseStockIfUnused(stock.stockZone);
+                continue;
+            }
+
+            nextDeliveryTime = Time.time + deliveryInterval;
             return;
         }
-        // どれかの在庫が不足していれば、注文はそのままで補充を待つ。
+        // 在庫がない種類があれば、その注文は補充待ちのまま。
     }
 
     private StockSetting FindStock(ItemType type)
@@ -287,78 +341,59 @@ public class MerchantTradeController : MonoBehaviour
         return null;
     }
 
-    private void OnItemArrived(ItemType type, Transform visual)
+    private void OnTradeItemArrived(DeliveryTicket ticket, ItemType type)
     {
-        if (pendingZone == null || type != pendingType)
+        // タイムアウト済み/キャンセル後の古い通知は無視する。
+        if (!inFlight.Remove(ticket))
             return;
 
-        // 商品が飛んでいる間に時間切れになった場合も報酬は出さない。
+        ReleaseStockIfUnused(ticket.stockZone);
+
+        if (type != ticket.type)
+        {
+            Debug.LogWarning($"到着種類が一致しません：{ticket.type} / {type}", this);
+            return;
+        }
+
+        // 特別交易が制限時間切れになった場合は報酬に加算しない。
         if (specialTradeOnly &&
-            (pendingCustomer != specialTargetCustomer ||
+            (ticket.customer != specialTargetCustomer ||
              Time.time >= specialDeadline))
-        {
-            ClearPending();
             return;
-        }
 
-        CustomerMoveTest customer = pendingCustomer;
-        int unitPrice = pendingPrice;
-        ClearPending();
+        CustomerMoveTest customer = ticket.customer;
+        if (customer == null || !customer.IsWaitingAtB || customer.hasReceivedItem)
+            return;
 
-        if (customer != null && customer.IsWaitingAtB &&
-            !customer.hasReceivedItem)
+        int accepted = customer.TryDeliverItem(type, 1);
+        if (accepted <= 0)
+            return;
+
+        if (saleCustomer != customer)
         {
-            int accepted = customer.TryDeliverItem(type, 1);
-            if (accepted > 0)
-            {
-                // 途中の1個ごとには払わず、注文の代金を累積する。
-                if (saleCustomer != customer)
-                {
-                    saleCustomer = customer;
-                    saleTotal = 0;
-                }
-                saleTotal += unitPrice * accepted;
-
-                // TryDeliverItem()は全注文がそろった時だけ
-                // hasReceivedItem=trueにする。
-                if (customer.hasReceivedItem)
-                {
-                    Vector3 from = customer.transform.position +
-                        Vector3.up * coinSpawnHeight;
-                    int reward = saleTotal +
-                        (specialTradeOnly ? specialBonusCoins : 0);
-                    coinStorage.DepositCoins(reward, from);
-                    Debug.Log(
-                        $"注文完了：{customer.name} / コイン {reward} 枚を置き場へ送金",
-                        this);
-                    saleTotal = 0;
-                    saleCustomer = null;
-                    currentCustomer = null;
-
-                    // 成功回数のカウント、特別商人の成功判定へ通知。
-                    TradeCompleted?.Invoke(customer);
-                }
-            }
+            saleCustomer = customer;
+            saleTotal = 0;
         }
 
-        nextDeliveryTime = Time.time + deliveryInterval;
-    }
+        saleTotal += ticket.unitPrice * accepted;
 
-    private void ClearPending()
-    {
-        if (pendingZone != null)
+        if (customer.hasReceivedItem)
         {
-            pendingZone.OnThrowArrived -= OnItemArrived;
+            Vector3 from = customer.transform.position +
+                Vector3.up * coinSpawnHeight;
+            int reward = saleTotal +
+                (specialTradeOnly ? specialBonusCoins : 0);
 
-            MerchantTradeController owner;
-            if (stockDeliveryOwners.TryGetValue(pendingZone, out owner)
-                && owner == this)
-                stockDeliveryOwners.Remove(pendingZone);
+            coinStorage.DepositCoins(reward, from);
+            Debug.Log(
+                $"注文完了：{customer.name} / コイン {reward} 枚を置き場へ送金",
+                this);
+
+            saleTotal = 0;
+            saleCustomer = null;
+            currentCustomer = null;
+            TradeCompleted?.Invoke(customer);
         }
-
-        pendingZone = null;
-        pendingCustomer = null;
-        pendingPrice = 0;
     }
 
     // 以前のAPI互換：消費するのは置き場ではなくPlayerが回収済みのコイン。
@@ -370,6 +405,15 @@ public class MerchantTradeController : MonoBehaviour
 
     private void OnDisable()
     {
-        ClearPending();
+        // CoroutineはItemTransferZone側で動いているので、こちらが無効になった場合
+        // 以後の到着コールバックでは注文の計上を行わない。
+        var zones = new HashSet<ItemTransferZone>();
+        foreach (DeliveryTicket ticket in inFlight)
+            if (ticket.stockZone != null)
+                zones.Add(ticket.stockZone);
+
+        inFlight.Clear();
+        foreach (ItemTransferZone zone in zones)
+            ReleaseStockIfUnused(zone);
     }
 }
