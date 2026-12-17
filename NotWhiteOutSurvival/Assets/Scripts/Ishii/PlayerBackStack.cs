@@ -5,9 +5,9 @@ using Common;
 
 /// <summary>
 /// プレイヤーに付ける。インベントリの個数に合わせて、背中にアイテムを積んで見せる。
-/// アイテムの種類ごとに「列」を作り、列を横に並べる。
-///   1種類 → 真後ろ / 2種類 → 左右に分かれて、2つの中央が真後ろ(3種類以上も均等に並ぶ)
-/// 先に持ったものほど左に並ぶ。持っていた種類が0個になると列は消えて、残りが中央に寄る。
+/// アイテムの種類ごとに「山」を作り、新しく持った種類を後ろへ後ろへ並べていく。
+///   1種類 → stackRoot の位置 / 2種類目 → その後ろ / 3種類目 → さらに後ろ…
+/// 先に持ったものほどプレイヤーに近い(前)。前の種類が0個になると山は消えて、後ろの山が前へ詰まる。
 /// 見た目だけなので当たり判定はなし(生成時にColliderなどを消す)。
 /// </summary>
 public class PlayerBackStack : MonoBehaviour
@@ -24,7 +24,7 @@ public class PlayerBackStack : MonoBehaviour
 
     [Header("参照")]
     [SerializeField] private PlayerInventory inventory;
-    [Tooltip("積み始める位置(プレイヤーの背中に置いた空オブジェクト)。この位置の左右に列が並ぶ")]
+    [Tooltip("一番前の山の位置(プレイヤーの背中に置いた空オブジェクト)。ここから後ろへ山が並ぶ")]
     [SerializeField] private Transform stackRoot;
 
     [Header("積むアイテム")]
@@ -33,11 +33,11 @@ public class PlayerBackStack : MonoBehaviour
     [SerializeField] private int maxVisible = 30;
 
     [Header("並び")]
-    [Tooltip("列と列の横の間隔。アイテムの幅より少し大きめにする")]
+    [Tooltip("山と山の前後の間隔。アイテムの奥行きより少し大きめにする")]
     [SerializeField] private float columnSpacing = 0.5f;
 
     [Header("動き")]
-    [Tooltip("積んだアイテムが目標位置に追いつく速さ(列が左右に動く速さも同じ)")]
+    [Tooltip("積んだアイテムが目標位置に追いつく速さ(山が前へ詰まる速さも同じ)")]
     [SerializeField] private float followSpeed = 15f;
     [Tooltip("移動したときに上のほうが遅れて揺れる量")]
     [SerializeField] private float swayAmount = 0.04f;
@@ -49,21 +49,21 @@ public class PlayerBackStack : MonoBehaviour
         public float height;
     }
 
-    /// <summary>1種類ぶんの列</summary>
+    /// <summary>1種類ぶんの山</summary>
     private class Column
     {
         public ItemType type;
         public readonly List<StackedItem> items = new List<StackedItem>();
     }
 
-    // 左から順に並ぶ(先に持った種類が左)
+    // 前から順に並ぶ(先に持った種類が一番前)
     private readonly List<Column> columns = new List<Column>();
     private Vector3 lastPos;
     private Vector3 smoothLocalVel;
 
     /// <summary>
     /// 指定した種類のアイテムが次に積まれる位置(ワールド)。回収したアイテムをここへ飛ばす。
-    /// まだ列がない種類は、新しく右端に列ができる前提の位置を返す。
+    /// まだ山がない種類は、一番後ろに新しい山ができる前提の位置を返す。
     /// </summary>
     public Vector3 GetNextSlotPosition(ItemType type)
     {
@@ -73,15 +73,14 @@ public class PlayerBackStack : MonoBehaviour
 
         if (index < 0)
         {
-            index = total; // 新しい列は右端にできる
-            total++;
+            index = total; // 新しい山は一番後ろにできる
         }
         else
         {
             h = ColumnHeight(columns[index]);
         }
 
-        return stackRoot.TransformPoint(new Vector3(ColumnX(index, total), h, 0f));
+        return stackRoot.TransformPoint(new Vector3(0f, h, ColumnZ(index)));
     }
 
     /// <summary>種類を指定しない古い呼び出し用。entries の先頭の種類の位置を返す</summary>
@@ -129,13 +128,13 @@ public class PlayerBackStack : MonoBehaviour
         {
             if (col == null)
             {
-                // 初めて持った種類は、右端に新しい列を作る(すでにある列は左へ寄る)
+                // 初めて持った種類は、一番後ろに新しい山を作る
                 col = new Column { type = type };
                 columns.Add(col);
             }
 
             Vector3 spawnLocal = new Vector3(
-                ColumnX(columns.IndexOf(col), columns.Count), ColumnHeight(col), 0f);
+                0f, ColumnHeight(col), ColumnZ(columns.IndexOf(col)));
             col.items.Add(new StackedItem { tr = CreateVisual(entry, spawnLocal), height = entry.itemHeight });
             current++;
         }
@@ -148,14 +147,14 @@ public class PlayerBackStack : MonoBehaviour
             col.items.RemoveAt(last);
         }
 
-        // 空になった列は消す(残りの列が中央に寄る)
+        // 空になった山は消す(後ろの山が前へ詰まる)
         if (col != null && col.items.Count == 0) columns.Remove(col);
     }
 
-    /// <summary>列の左右位置(stackRootのローカルX)。列全体の中央が stackRoot の真後ろになる</summary>
-    private float ColumnX(int index, int total)
+    /// <summary>山の前後位置(stackRootのローカルZ)。0番目が stackRoot、以降は後ろ(-Z)へ並ぶ</summary>
+    private float ColumnZ(int index)
     {
-        return (index - (total - 1) * 0.5f) * columnSpacing;
+        return -index * columnSpacing;
     }
 
     private static float ColumnHeight(Column col)
@@ -191,12 +190,12 @@ public class PlayerBackStack : MonoBehaviour
         float t = 1f - Mathf.Exp(-followSpeed * Time.deltaTime);
         for (int ci = 0; ci < columns.Count; ci++)
         {
-            float x = ColumnX(ci, columns.Count);
+            float z = ColumnZ(ci);
             float h = 0f;
             foreach (var s in columns[ci].items)
             {
                 // 上にあるほど進行方向と逆に大きくずれる
-                Vector3 target = new Vector3(x, h, 0f) - smoothLocalVel * (swayAmount * h);
+                Vector3 target = new Vector3(0f, h, z) - smoothLocalVel * (swayAmount * h);
                 s.tr.localPosition = Vector3.Lerp(s.tr.localPosition, target, t);
                 h += s.height;
             }

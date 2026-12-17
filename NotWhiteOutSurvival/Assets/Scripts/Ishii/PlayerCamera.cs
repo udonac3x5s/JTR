@@ -34,6 +34,11 @@ public class PlayerCamera : MonoBehaviour
         }
     }
 
+    // エリアを見えるようにする
+    [Header("エリア表示")]
+    [Tooltip("エリアをシーンビューで表示するかどうか")]
+    [SerializeField] bool isActiveAreaView;
+
     [Header("追従対象")]
     [SerializeField] private Transform target;
 
@@ -103,6 +108,7 @@ public class PlayerCamera : MonoBehaviour
 #if UNITY_EDITOR
     private void OnDrawGizmos()
     {
+        if (!isActiveAreaView) return; // ユーザーがエリア表示を有効にしていない場合は描画しない
         const float inf = 500f;
         float y = target != null ? target.position.y : 0f;
 

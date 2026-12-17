@@ -397,6 +397,10 @@ PrefabInstance:
       propertyPath: spacing.z
       value: 0.8
       objectReference: {fileID: 0}
+    - target: {fileID: 3673809577405462828, guid: e8469ab60883df04aa694712c02fc3be, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0.25
+      objectReference: {fileID: 0}
     - target: {fileID: 7200160599179758227, guid: e8469ab60883df04aa694712c02fc3be, type: 3}
       propertyPath: m_Name
       value: ItemBox
